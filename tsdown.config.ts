@@ -1,5 +1,5 @@
 import UnpluginTypia from "@typia/unplugin/rolldown";
-import { defineConfig } from "tsdown";
+import { defineConfig, type UserConfig } from "tsdown";
 
 export default defineConfig((inlineConfig, _context) => {
   const production = !inlineConfig.watch;
@@ -9,11 +9,11 @@ export default defineConfig((inlineConfig, _context) => {
     exports: true,
     platform: "node",
     target: "node20",
-    dts: production ? { build: true, oxc: true } : false,
+    dts: production,
     clean: production,
     format: ["esm", "cjs"],
     minify: production,
     sourcemap: !production,
     plugins: [UnpluginTypia({ cache: !production })],
-  };
+  } satisfies UserConfig;
 });

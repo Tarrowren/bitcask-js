@@ -27,16 +27,16 @@
   },
   "homepage": "https://github.com/Tarrowren/bitcask-js#readme",
   "devDependencies": {
-    "@types/node": "^24.13.3",
+    "@types/node": "^24.19.4",
     "@typia/unplugin": "^12.1.1",
-    "@vitest/coverage-v8": "^4.1.10",
-    "memfs": "^4.64.0",
-    "tsdown": "^0.22.14",
+    "@vitest/coverage-v8": "^5.1.2",
+    "memfs": "^4.80.1",
+    "tsdown": "^0.23.8",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.10"
+    "vitest": "^5.1.2"
   },
   "dependencies": {
-    "typia": "^12.1.1"
+    "typia": "^12.2.1"
   },
   "main": "./lib/index.cjs",
   "module": "./lib/index.mjs",
