@@ -78,8 +78,8 @@ export class BitcaskManifest {
 
     const next_raw: BitcaskManifestRaw = {
       files: [
-        ...this._raw.files.filter((v) => !old_files.includes(v.name)),
         ...new_files.map((name) => ({ name, hint: true })),
+        ...this._raw.files.filter((v) => !old_files.includes(v.name)),
       ],
     };
     const next_files = new LinkedMap(

@@ -115,13 +115,11 @@ it("merge", async () => {
       "current.txt": "1",
       "1.manifest.json": JSON.stringify({
         files: [
-          { name: "hello", hint: false },
-          { name: "world", hint: true },
+          { name: "old_file1", hint: true },
+          { name: "old_file2", hint: false },
+          { name: "new_file", hint: false },
         ],
       } satisfies BitcaskManifestRaw),
-      "hello.data": "",
-      "world.data": "",
-      "world.hint": "",
     },
     db_path,
   );
@@ -129,9 +127,9 @@ it("merge", async () => {
   const manifest = await BitcaskManifest.open(db_path);
 
   expect(manifest.version).toEqual(1);
-  expect(manifest.files.size).toEqual(2);
+  expect(manifest.files.size).toEqual(3);
 
-  const next = await manifest.merge(["world"], ["tarrow"]);
+  const next = await manifest.merge(["old_file1", "old_file2"], ["merged"]);
 
   expect(next.version).toEqual(2);
   expect(next.files.size).toEqual(2);
@@ -139,11 +137,8 @@ it("merge", async () => {
   expect(vol.toJSON()).toStrictEqual({
     "/current.txt": "2",
     "/1.manifest.json":
-      '{"files":[{"name":"hello","hint":false},{"name":"world","hint":true}]}',
+      '{"files":[{"name":"old_file1","hint":true},{"name":"old_file2","hint":false},{"name":"new_file","hint":false}]}',
     "/2.manifest.json":
-      '{"files":[{"name":"hello","hint":false},{"name":"tarrow","hint":true}]}',
-    "/hello.data": "",
-    "/world.data": "",
-    "/world.hint": "",
+      '{"files":[{"name":"merged","hint":true},{"name":"new_file","hint":false}]}',
   });
 });
