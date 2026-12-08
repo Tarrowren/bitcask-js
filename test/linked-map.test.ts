@@ -170,3 +170,94 @@ it("iterator", () => {
   expect(cb).toHaveBeenCalledTimes(3);
   expect(map.size).toBe(0);
 });
+
+it("set() on an existing key does not restart the iteration", () => {
+  const map = new LinkedMap([
+    [1, 1],
+    [2, 2],
+    [3, 3],
+  ]);
+  const actual: [number, number][] = [];
+  for (const [key, value] of map.entries()) {
+    actual.push([key, value]);
+    map.set(key, value + 1);
+  }
+  expect(actual).toStrictEqual([
+    [1, 1],
+    [2, 2],
+    [3, 3],
+  ]);
+});
+
+it("visits a key added during iteration once", () => {
+  const map = new LinkedMap([[1, 1]]);
+  const actual: number[] = [];
+  for (const key of map.keys()) {
+    actual.push(key);
+    if (key === 1) {
+      map.set(2, 2);
+    }
+  }
+  expect(actual).toStrictEqual([1, 2]);
+});
+
+it("skips a key deleted before being visited", () => {
+  const map = new LinkedMap([
+    [1, 1],
+    [2, 2],
+    [3, 3],
+  ]);
+  const actual: number[] = [];
+  for (const key of map.keys()) {
+    actual.push(key);
+    if (key === 1) {
+      map.delete(2);
+    }
+  }
+  expect(actual).toStrictEqual([1, 3]);
+});
+
+it("does not revisit a key moved to the tail", () => {
+  const map = new LinkedMap([
+    [1, 1],
+    [2, 2],
+    [3, 3],
+  ]);
+  const actual: number[] = [];
+  for (const key of map.keys()) {
+    actual.push(key);
+    if (key === 1) {
+      map.get_and_move_to_tail(1);
+    }
+  }
+  expect(actual).toStrictEqual([1, 2, 3]);
+});
+
+it("visits a key added after deleting the current tail", () => {
+  const map = new LinkedMap([[1, 1]]);
+  const actual: number[] = [];
+  for (const key of map.keys()) {
+    actual.push(key);
+    if (key === 1) {
+      map.delete(1);
+      map.set(2, 2);
+    }
+  }
+  expect(actual).toStrictEqual([1, 2]);
+});
+
+it("stops the iteration on clear()", () => {
+  const map = new LinkedMap([
+    [1, 1],
+    [2, 2],
+    [3, 3],
+  ]);
+  const actual: number[] = [];
+  for (const key of map.keys()) {
+    actual.push(key);
+    if (key === 1) {
+      map.clear();
+    }
+  }
+  expect(actual).toStrictEqual([1]);
+});

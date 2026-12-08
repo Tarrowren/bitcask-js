@@ -6,6 +6,10 @@ class Node<K, V> {
   constructor(
     public readonly key: K,
     public value: V,
+    /**
+     * Token of the iterator that last visited this node.
+     */
+    public visited: number,
   ) {}
 }
 
@@ -13,6 +17,9 @@ export class LinkedMap<K, V> implements Map<K, V> {
   private _map: Map<K, Node<K, V>> = new Map();
   private _head: Node<K, V> | null = null;
   private _tail: Node<K, V> | null = null;
+  private _version = 0;
+  private _restart = 0;
+  private _iter = 0;
 
   constructor(iterable?: Iterable<readonly [K, V]> | null) {
     if (iterable) {
@@ -26,6 +33,8 @@ export class LinkedMap<K, V> implements Map<K, V> {
     this._map.clear();
     this._head = null;
     this._tail = null;
+    this._version++;
+    this._restart++;
   }
 
   clear(): void {
@@ -58,6 +67,7 @@ export class LinkedMap<K, V> implements Map<K, V> {
       next.prev = prev;
     }
 
+    this._version++;
     return true;
   }
 
@@ -66,13 +76,8 @@ export class LinkedMap<K, V> implements Map<K, V> {
     thisArg?: any,
   ): void {
     const cb = thisArg !== undefined ? callbackfn.bind(thisArg) : callbackfn;
-    let node: Node<K, V> | null = null;
-    while ((node = node ? node.next : this._head)) {
+    for (const node of this._walk()) {
       cb(node.value, node.key, this);
-
-      while (node?.deleted) {
-        node = node.prev;
-      }
     }
   }
 
@@ -100,11 +105,12 @@ export class LinkedMap<K, V> implements Map<K, V> {
       }
       next.prev = prev;
 
-      const new_node = new Node(key, node.value);
+      const new_node = new Node(key, node.value, node.visited);
       this._map.set(key, new_node);
       new_node.prev = this._tail;
       this._tail!.next = new_node;
       this._tail = new_node;
+      this._version++;
     }
 
     return node.value;
@@ -133,14 +139,14 @@ export class LinkedMap<K, V> implements Map<K, V> {
         }
         next.prev = prev;
 
-        const new_node = new Node(key, value);
+        const new_node = new Node(key, value, node.visited);
         this._map.set(key, new_node);
         new_node.prev = this._tail;
         this._tail!.next = new_node;
         this._tail = new_node;
       }
     } else {
-      const node = new Node(key, value);
+      const node = new Node(key, value, 0);
       this._map.set(key, node);
 
       if (this._tail) {
@@ -152,6 +158,7 @@ export class LinkedMap<K, V> implements Map<K, V> {
       this._tail = node;
     }
 
+    this._version++;
     return this;
   }
 
@@ -160,35 +167,20 @@ export class LinkedMap<K, V> implements Map<K, V> {
   }
 
   *entries(): MapIterator<[K, V]> {
-    let node: Node<K, V> | null = null;
-    while ((node = node ? node.next : this._head)) {
+    for (const node of this._walk()) {
       yield [node.key, node.value];
-
-      while (node?.deleted) {
-        node = node.prev;
-      }
     }
   }
 
   *keys(): MapIterator<K> {
-    let node: Node<K, V> | null = null;
-    while ((node = node ? node.next : this._head)) {
+    for (const node of this._walk()) {
       yield node.key;
-
-      while (node?.deleted) {
-        node = node.prev;
-      }
     }
   }
 
   *values(): MapIterator<V> {
-    let node: Node<K, V> | null = null;
-    while ((node = node ? node.next : this._head)) {
+    for (const node of this._walk()) {
       yield node.value;
-
-      while (node?.deleted) {
-        node = node.prev;
-      }
     }
   }
 
@@ -197,4 +189,39 @@ export class LinkedMap<K, V> implements Map<K, V> {
   }
 
   [Symbol.toStringTag] = "LinkedMap";
+
+  private *_walk(): Generator<Node<K, V>> {
+    const token = ++this._iter;
+
+    let restart = this._restart;
+    let version = this._version;
+    let node = this._head;
+
+    while (node) {
+      if (node.deleted || node.visited === token) {
+        node = node.next;
+        continue;
+      }
+
+      node.visited = token;
+      yield node;
+
+      // The map was cleared while iterating: restart from the new head.
+      if (this._restart !== restart) {
+        restart = this._restart;
+        version = this._version;
+        node = this._head;
+        continue;
+      }
+
+      node = node.next;
+      // The iterator reached the tail but the map changed: nodes may have been
+      // appended (or re-linked), so rescan from the head; visited nodes are
+      // skipped by the check above.
+      if (!node && this._version !== version) {
+        version = this._version;
+        node = this._head;
+      }
+    }
+  }
 }
