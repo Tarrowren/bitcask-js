@@ -30,10 +30,7 @@ enum Status {
   DESTROY,
 }
 
-const TICK: unique symbol = Symbol();
-
 interface BitcaskEvent {
-  [TICK]: [];
   close: [];
   error: [unknown];
 }
@@ -69,51 +66,52 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
     this._lock_file = new UnsafeLockFile(join(this._db_path, ".LOCK"));
     this._common_opts = get_common_opts(opts);
     this._file_pool_opts = get_file_pool_opts(opts);
-    this.on(TICK, () => {
-      setImmediate(() => {
-        if (this._lock) {
-          return;
-        }
+    this._open();
+  }
 
-        const manifest = this._manifest;
-        const file_pool = this._file_pool;
-        const key_dir = this._key_dir;
+  private _tick(): void {
+    setImmediate(() => {
+      if (this._lock) {
+        return;
+      }
 
-        switch (this._status) {
-          case Status.NORMAL:
-            this._closed = false;
+      const manifest = this._manifest;
+      const file_pool = this._file_pool;
+      const key_dir = this._key_dir;
+
+      switch (this._status) {
+        case Status.NORMAL:
+          this._closed = false;
+          if (manifest && file_pool && key_dir) {
+            this._consum(manifest, file_pool, key_dir);
+          } else {
+            this._open();
+          }
+          break;
+        case Status.DESTROY:
+          this._reject(new Error(message));
+          file_pool?.dispose();
+
+          if (this._active === 0 && !this._merging) {
             if (manifest && file_pool && key_dir) {
-              this._consum(manifest, file_pool, key_dir);
+              if (file_pool.is_idle()) {
+                this._close();
+              }
             } else {
-              this._open();
-            }
-            break;
-          case Status.DESTROY:
-            this._reject(new Error(message));
-            file_pool?.dispose();
+              let callback: Function | undefined;
+              while ((callback = this._dispose_queue.shift())) {
+                callback();
+              }
 
-            if (this._active === 0 && !this._merging) {
-              if (manifest && file_pool && key_dir) {
-                if (file_pool.is_idle()) {
-                  this._close();
-                }
-              } else {
-                let callback: Function | undefined;
-                while ((callback = this._dispose_queue.shift())) {
-                  callback();
-                }
-
-                if (!this._closed) {
-                  this.emit("close");
-                  this._closed = true;
-                }
+              if (!this._closed) {
+                this.emit("close");
+                this._closed = true;
               }
             }
-            break;
-        }
-      });
+          }
+          break;
+      }
     });
-    this._open();
   }
 
   get(key: string): Promise<Buffer | undefined> {
@@ -123,7 +121,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
 
     return new Promise<Buffer | undefined>((resolve, reject) => {
       this._queue.push({ type: BitcaskRequestType.GET, key, resolve, reject });
-      this.emit(TICK);
+      this._tick();
     });
   }
 
@@ -140,7 +138,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
         resolve,
         reject,
       });
-      this.emit(TICK);
+      this._tick();
     });
   }
 
@@ -151,7 +149,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
 
     return new Promise<void>((resolve, reject) => {
       this._queue.push({ type: BitcaskRequestType.DEL, key, resolve, reject });
-      this.emit(TICK);
+      this._tick();
     });
   }
 
@@ -162,7 +160,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
 
     const { key_dir } = await new Promise<_IteratorCtx>((resolve, reject) => {
       this._queue.push({ type: BitcaskRequestType.ITER, resolve, reject });
-      this.emit(TICK);
+      this._tick();
     });
 
     this._iterating++;
@@ -177,7 +175,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
       }
     } finally {
       this._iterating--;
-      this.emit(TICK);
+      this._tick();
     }
   }
 
@@ -189,7 +187,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
     const { file_pool, key_dir } = await new Promise<_IteratorCtx>(
       (resolve, reject) => {
         this._queue.push({ type: BitcaskRequestType.ITER, resolve, reject });
-        this.emit(TICK);
+        this._tick();
       },
     );
 
@@ -210,7 +208,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
       }
     } finally {
       this._iterating--;
-      this.emit(TICK);
+      this._tick();
     }
   }
 
@@ -222,7 +220,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
     const { file_pool, key_dir } = await new Promise<_IteratorCtx>(
       (resolve, reject) => {
         this._queue.push({ type: BitcaskRequestType.ITER, resolve, reject });
-        this.emit(TICK);
+        this._tick();
       },
     );
 
@@ -243,7 +241,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
       }
     } finally {
       this._iterating--;
-      this.emit(TICK);
+      this._tick();
     }
   }
 
@@ -254,7 +252,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
 
     return new Promise<void>((resolve, reject) => {
       this._queue.push({ type: BitcaskRequestType.MERGE, resolve, reject });
-      this.emit(TICK);
+      this._tick();
     });
   }
 
@@ -264,12 +262,13 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
 
     return new Promise<void>((resolve) => {
       this._dispose_queue.push(resolve);
-      this.emit(TICK);
+      this._tick();
     });
   }
 
   private async _open(): Promise<void> {
     this._lock = true;
+    let file_pool: BitcaskFilePool | undefined;
     try {
       await mkdir(this._db_path, { recursive: true });
       await this._lock_file.lock(this._controller.signal);
@@ -278,7 +277,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
         this._db_path,
         this._controller.signal,
       );
-      const file_pool = this._create_file_pool(manifest);
+      file_pool = this._create_file_pool(manifest);
       const key_dir = await _create_key_dir(
         manifest,
         file_pool,
@@ -291,8 +290,12 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
       this._key_dir = key_dir;
 
       this._lock = false;
-      this.emit(TICK);
+      this._tick();
     } catch (err) {
+      if (file_pool) {
+        file_pool.removeAllListeners();
+        file_pool.dispose();
+      }
       await this._lock_file.unlock();
 
       this._lock = false;
@@ -301,7 +304,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
 
       // do not trigger "tick" in normal status to avoid infinite loop
       if (this._status === Status.DESTROY) {
-        this.emit(TICK);
+        this._tick();
       }
     }
   }
@@ -316,7 +319,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
     await this._lock_file.unlock();
 
     this._lock = false;
-    this.emit(TICK);
+    this._tick();
   }
 
   private _consum(
@@ -368,7 +371,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
         request.type === BitcaskRequestType.MERGE)
     ) {
       request.reject(new Error("the database in read-only mode."));
-      this.emit(TICK);
+      this._tick();
       return;
     }
 
@@ -388,7 +391,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
           request.reject(err);
         } finally {
           this._active--;
-          this.emit(TICK);
+          this._tick();
         }
 
         return;
@@ -407,7 +410,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
           request.reject(err);
         } finally {
           this._active--;
-          this.emit(TICK);
+          this._tick();
         }
 
         return;
@@ -427,7 +430,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
           request.reject(err);
         } finally {
           this._active--;
-          this.emit(TICK);
+          this._tick();
         }
 
         return;
@@ -454,7 +457,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
         } finally {
           this._merging = false;
           this._replace_manifest_request = null;
-          this.emit(TICK);
+          this._tick();
         }
 
         return;
@@ -467,13 +470,14 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
     request: BitcaskReplaceRequest,
   ): Promise<void> {
     this._lock = true;
+    let new_file_pool: BitcaskFilePool | undefined;
     try {
       const new_manifest = await manifest.merge(
         request.old_files.map((v) => v.file_name),
         request.new_files,
         this._controller.signal,
       );
-      const new_file_pool = this._create_file_pool(new_manifest);
+      new_file_pool = this._create_file_pool(new_manifest);
       const new_key_dir = await _create_key_dir(
         new_manifest,
         new_file_pool,
@@ -493,6 +497,10 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
 
       request.resolve();
     } catch (err) {
+      if (new_file_pool) {
+        new_file_pool.removeAllListeners();
+        new_file_pool.dispose();
+      }
       request.reject(err);
     } finally {
       this._lock = false;
@@ -509,7 +517,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
         this.dispose();
       })
       .on("close", () => {
-        this.emit(TICK);
+        this._tick();
       })
       .on("rotate", (resolve, reject) => {
         if (!this._manifest) {
@@ -553,7 +561,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
               resolve,
               reject,
             };
-            this.emit(TICK);
+            this._tick();
           })
           .catch(reject);
       });

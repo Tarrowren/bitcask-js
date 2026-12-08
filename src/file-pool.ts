@@ -25,10 +25,7 @@ enum Status {
   DESTROY,
 }
 
-const TICK: unique symbol = Symbol();
-
 interface BitcaskFilePoolEvent {
-  [TICK]: [];
   rotate: [(value: BitcaskManifestRotate) => void, (reason: unknown) => void];
   close: [];
   error: [unknown];
@@ -54,49 +51,50 @@ export class BitcaskFilePool extends EventEmitter<BitcaskFilePoolEvent> {
     private readonly _opts: BitcaskFilePoolOpts,
   ) {
     super();
-    this.on(TICK, () => {
-      setImmediate(() => {
-        switch (this._status) {
-          case Status.NORMAL:
-            this._closed = false;
-            this._custom();
-            break;
-          case Status.CLOSE:
-            if (this.is_idle()) {
-              if (!this._closed) {
-                this.emit("close");
-                this._closed = true;
-              }
-            } else if (this._queue_is_empty()) {
-              for (const f of this._readers.values()) {
-                f.close();
-              }
-              for (const f of this._writers.values()) {
-                f.close();
-              }
-            } else {
-              this._custom();
-            }
-            break;
-          case Status.DESTROY:
-            this._reject(new Error(message));
+  }
 
-            if (this.is_idle()) {
-              if (!this._closed) {
-                this.emit("close");
-                this._closed = true;
-              }
-            } else {
-              for (const f of this._readers.values()) {
-                f.dispose();
-              }
-              for (const f of this._writers.values()) {
-                f.dispose();
-              }
+  private _tick(): void {
+    setImmediate(() => {
+      switch (this._status) {
+        case Status.NORMAL:
+          this._closed = false;
+          this._custom();
+          break;
+        case Status.CLOSE:
+          if (this.is_idle()) {
+            if (!this._closed) {
+              this.emit("close");
+              this._closed = true;
             }
-            break;
-        }
-      });
+          } else if (this._queue_is_empty()) {
+            for (const f of this._readers.values()) {
+              f.close();
+            }
+            for (const f of this._writers.values()) {
+              f.close();
+            }
+          } else {
+            this._custom();
+          }
+          break;
+        case Status.DESTROY:
+          this._reject(new Error(message));
+
+          if (this.is_idle()) {
+            if (!this._closed) {
+              this.emit("close");
+              this._closed = true;
+            }
+          } else {
+            for (const f of this._readers.values()) {
+              f.dispose();
+            }
+            for (const f of this._writers.values()) {
+              f.dispose();
+            }
+          }
+          break;
+      }
     });
   }
 
@@ -115,7 +113,7 @@ export class BitcaskFilePool extends EventEmitter<BitcaskFilePoolEvent> {
         resolve,
         reject,
       });
-      this.emit(TICK);
+      this._tick();
     });
   }
 
@@ -138,7 +136,7 @@ export class BitcaskFilePool extends EventEmitter<BitcaskFilePoolEvent> {
         resolve,
         reject,
       });
-      this.emit(TICK);
+      this._tick();
     });
   }
 
@@ -150,7 +148,7 @@ export class BitcaskFilePool extends EventEmitter<BitcaskFilePoolEvent> {
     this._status = Status.NORMAL;
     return new Promise<WriteResponse>((resolve, reject) => {
       this._write_queue.push({ buffer, resolve, reject });
-      this.emit(TICK);
+      this._tick();
     });
   }
 
@@ -170,12 +168,12 @@ export class BitcaskFilePool extends EventEmitter<BitcaskFilePoolEvent> {
     }
 
     this._status = Status.CLOSE;
-    this.emit(TICK);
+    this._tick();
   }
 
   dispose(): void {
     this._status = Status.DESTROY;
-    this.emit(TICK);
+    this._tick();
   }
 
   private _custom(): void {
@@ -259,7 +257,7 @@ export class BitcaskFilePool extends EventEmitter<BitcaskFilePoolEvent> {
         })
         .finally(() => {
           this._write_block = false;
-          this.emit(TICK);
+          this._tick();
         });
     }
   }
@@ -300,7 +298,7 @@ export class BitcaskFilePool extends EventEmitter<BitcaskFilePoolEvent> {
           this._read_block = false;
         }
 
-        this.emit(TICK);
+        this._tick();
       });
     this._readers.set(key, reader);
     return reader;
@@ -327,7 +325,7 @@ export class BitcaskFilePool extends EventEmitter<BitcaskFilePoolEvent> {
 
         this._writers.delete(writer.file_id);
 
-        this.emit(TICK);
+        this._tick();
       })
       .on("fsync_failed", (err) => {
         this.emit("fsync_failed", err);

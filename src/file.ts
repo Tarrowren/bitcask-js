@@ -18,10 +18,7 @@ enum Status {
   DESTROY,
 }
 
-const TICK: unique symbol = Symbol();
-
 interface BitcaskFileEvent {
-  [TICK]: [];
   close: [];
   error: [unknown];
   fsync_failed: [unknown];
@@ -40,54 +37,55 @@ abstract class BitcaskFile extends EventEmitter<BitcaskFileEvent> {
     private readonly _flags: OpenMode,
   ) {
     super();
-    this.on(TICK, () => {
-      if (this._lock) {
-        return;
-      }
-
-      const status = this._status;
-      const fd = this._fd;
-
-      switch (status) {
-        case Status.NORMAL:
-          this._closed = false;
-          if (fd < 0) {
-            this._open();
-          } else {
-            this._consum(fd);
-          }
-          break;
-        case Status.CLOSE:
-          if (this._is_idle()) {
-            if (fd < 0) {
-              if (!this._closed) {
-                this.emit("close");
-                this._closed = true;
-              }
-            } else {
-              this._close(fd);
-            }
-          } else if (!this._queue_is_empty()) {
-            this._consum(fd);
-          }
-          break;
-        case Status.DESTROY:
-          this._reject(new Error(message));
-
-          if (this._is_idle()) {
-            if (fd < 0) {
-              if (!this._closed) {
-                this.emit("close");
-                this._closed = true;
-              }
-            } else {
-              this._close(fd);
-            }
-          }
-          break;
-      }
-    });
     this._open();
+  }
+
+  protected _tick(): void {
+    if (this._lock) {
+      return;
+    }
+
+    const status = this._status;
+    const fd = this._fd;
+
+    switch (status) {
+      case Status.NORMAL:
+        this._closed = false;
+        if (fd < 0) {
+          this._open();
+        } else {
+          this._consum(fd);
+        }
+        break;
+      case Status.CLOSE:
+        if (this._is_idle()) {
+          if (fd < 0) {
+            if (!this._closed) {
+              this.emit("close");
+              this._closed = true;
+            }
+          } else {
+            this._close(fd);
+          }
+        } else if (!this._queue_is_empty()) {
+          this._consum(fd);
+        }
+        break;
+      case Status.DESTROY:
+        this._reject(new Error(message));
+
+        if (this._is_idle()) {
+          if (fd < 0) {
+            if (!this._closed) {
+              this.emit("close");
+              this._closed = true;
+            }
+          } else {
+            this._close(fd);
+          }
+        }
+        break;
+    }
   }
 
   protected abstract _consum(fd: number): void;
@@ -102,12 +100,12 @@ abstract class BitcaskFile extends EventEmitter<BitcaskFileEvent> {
     }
 
     this._status = Status.CLOSE;
-    this.emit(TICK);
+    this._tick();
   }
 
   dispose(): void {
     this._status = Status.DESTROY;
-    this.emit(TICK);
+    this._tick();
   }
 
   private _open(): void {
@@ -124,7 +122,7 @@ abstract class BitcaskFile extends EventEmitter<BitcaskFileEvent> {
       }
 
       this._lock = false;
-      this.emit(TICK);
+      this._tick();
     });
   }
 
@@ -140,7 +138,7 @@ abstract class BitcaskFile extends EventEmitter<BitcaskFileEvent> {
         this._fd = -1;
         this._lock = false;
 
-        this.emit(TICK);
+        this._tick();
       });
     };
 
@@ -202,7 +200,7 @@ export class BitcaskReader extends BitcaskFile {
                 resolve(buf);
               }
 
-              this.emit(TICK);
+              this._tick();
             },
           );
           break;
@@ -213,7 +211,7 @@ export class BitcaskReader extends BitcaskFile {
             .catch(request.reject)
             .finally(() => {
               this._read_active--;
-              this.emit(TICK);
+              this._tick();
             });
           break;
       }
@@ -248,7 +246,7 @@ export class BitcaskReader extends BitcaskFile {
     this._status = Status.NORMAL;
     this._read_queue.push(request);
 
-    this.emit(TICK);
+    this._tick();
 
     return true;
   }
@@ -334,7 +332,7 @@ export class BitcaskWriter extends BitcaskFile {
           this._write_sync_timer = null;
           this._write_sync = true;
 
-          this.emit(TICK);
+          this._tick();
         }, this._fsync_interval_ms);
       }
     } else {
@@ -351,7 +349,7 @@ export class BitcaskWriter extends BitcaskFile {
           if (err) {
             this.emit("fsync_failed", err);
           } else {
-            this.emit(TICK);
+            this._tick();
           }
         });
       }
@@ -403,7 +401,7 @@ export class BitcaskWriter extends BitcaskFile {
         }
       }
 
-      this.emit(TICK);
+      this._tick();
     };
     writev(fd, bufs, position, (err) => {
       if (err) {
@@ -457,7 +455,7 @@ export class BitcaskWriter extends BitcaskFile {
 
     // lazy write
     setImmediate(() => {
-      this.emit(TICK);
+      this._tick();
     });
 
     return true;
