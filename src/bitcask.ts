@@ -54,6 +54,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
   private _key_dir: BitcaskKeyDir | null | undefined;
 
   private _active = 0;
+  private _iterating = 0;
   private _merging = false;
 
   private readonly _queue = new Queue<BitcaskRequest>();
@@ -164,7 +165,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
       this.emit(TICK);
     });
 
-    this._active++;
+    this._iterating++;
     try {
       for (const key of key_dir.keys()) {
         // @ts-ignore
@@ -175,7 +176,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
         yield key;
       }
     } finally {
-      this._active--;
+      this._iterating--;
       this.emit(TICK);
     }
   }
@@ -192,7 +193,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
       },
     );
 
-    this._active++;
+    this._iterating++;
     try {
       for (const dir of key_dir.values()) {
         // @ts-ignore
@@ -208,7 +209,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
         }
       }
     } finally {
-      this._active--;
+      this._iterating--;
       this.emit(TICK);
     }
   }
@@ -225,7 +226,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
       },
     );
 
-    this._active++;
+    this._iterating++;
     try {
       for (const [key, dir] of key_dir.entries()) {
         // @ts-ignore
@@ -241,7 +242,7 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
         }
       }
     } finally {
-      this._active--;
+      this._iterating--;
       this.emit(TICK);
     }
   }
@@ -328,7 +329,11 @@ export class Bitcask extends EventEmitter<BitcaskEvent> {
       this._consum_normal_request(manifest, file_pool, key_dir, request);
     }
 
-    if (this._replace_manifest_request && this._active === 0) {
+    if (
+      this._replace_manifest_request &&
+      this._active === 0 &&
+      this._iterating === 0
+    ) {
       if (file_pool.is_idle()) {
         this._consum_replace_manifest_request(
           manifest,
